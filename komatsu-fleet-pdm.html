@@ -1,0 +1,1107 @@
+<!--
+================================================================================
+  Komatsu Fleet Health Monitor
+  Repository : https://github.com/chebzy/Komatsu-fleet-pdm
+  Live URL   : (add your Netlify URL here once deployed)
+================================================================================
+
+  CHANGELOG
+  ─────────────────────────────────────────────────────────────────────────────
+  v1.3.0  2026-06-14
+    + Threshold configuration panel (⚙ Thresholds tab)
+      - Three-layer system: OEM hard limit / Statistical baseline / Early warning
+      - Number inputs + sliders per sensor, synced live
+      - Visual band preview showing all three markers on a colour scale
+      - Apply & Save updates active chart threshold lines immediately
+      - Reset to defaults restores original annotated values
+      - Source notes on each value (Komatsu service manual / ISO 10816-3)
+
+  v1.2.0  2026-06-14
+    + Standalone deployable HTML file (no build step, no dependencies)
+    + Dark industrial UI with Komatsu yellow accent
+    + Fleet overview table — 30 assets, filterable by type / risk
+    + Machine drill-down: click any row → opens sensor trends inline
+    + 4 sensor charts per machine (oil pressure, hydraulic pressure,
+      coolant temp, transmission vibration)
+    + Forecast / predicted failure date line on each chart
+    + Fleet comparison overlay — compare any two machines on same chart
+    + PDF export — print-ready maintenance report per machine
+    + Maintenance schedule tab — grouped by urgency window
+    + Analytics tab — risk distribution, avg RUL by type, component health
+    + 7d / 14d / 30d time window toggle
+    + Component health bars (engine, hydraulics, tyres, transmission)
+    + Recommended actions list with urgency colour coding
+
+  v1.1.0  2026-06-14  [widget only — not released as standalone file]
+    + Integrated sensor view into fleet dashboard (click row → sensor detail)
+    + Back navigation preserves filter state
+
+  v1.0.0  2026-06-14  [widget only — not released as standalone file]
+    + Initial fleet dashboard: 30 Komatsu assets (trucks, excavators, dozers)
+    + KPI strip, risk pills, RUL bars
+    + Fleet overview, Maintenance schedule, Analytics tabs
+
+  DEPLOYMENT
+  ─────────────────────────────────────────────────────────────────────────────
+  Local  : Open komatsu-fleet-pdm.html directly in any browser
+  Netlify: Drag file to https://app.netlify.com/drop
+  GitHub Pages: Push as index.html → Settings → Pages → Deploy from main
+
+  DEPENDENCIES (CDN — no install required)
+  ─────────────────────────────────────────────────────────────────────────────
+  Chart.js 4.4.1  https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js
+
+================================================================================
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Komatsu Fleet Health Monitor — Jackpine Mine</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+  :root {
+    --bg: #0f1117;
+    --bg2: #181c25;
+    --bg3: #1e2330;
+    --border: rgba(255,255,255,0.07);
+    --border2: rgba(255,255,255,0.12);
+    --text: #e8eaf0;
+    --text2: #8b919e;
+    --text3: #5a6070;
+    --yellow: #F2B824;
+    --red: #e05252;
+    --amber: #d4882a;
+    --blue: #4a9edd;
+    --green: #5aab47;
+    --teal: #3fbf9f;
+    --purple: #9b8ee8;
+    --font: 'Inter', system-ui, -apple-system, sans-serif;
+    --mono: 'JetBrains Mono', 'Fira Mono', monospace;
+    --radius: 8px;
+    --radius-lg: 12px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: var(--font);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+
+  a { color: inherit; text-decoration: none; }
+
+  /* Layout */
+  .shell { max-width: 1100px; margin: 0 auto; padding: 0 20px 40px; }
+
+  /* Topbar */
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 0 16px; border-bottom: 1px solid var(--border);
+    margin-bottom: 20px; flex-wrap: wrap; gap: 10px;
+  }
+  .logo { display: flex; align-items: center; gap: 12px; }
+  .logo-k {
+    background: var(--yellow); color: #111; font-size: 10px;
+    font-weight: 700; padding: 4px 9px; border-radius: 5px;
+    letter-spacing: .06em; text-transform: uppercase;
+  }
+  .logo-t { font-size: 15px; font-weight: 600; color: var(--text); }
+  .logo-s { font-size: 11px; color: var(--text2); margin-top: 1px; }
+  .topbar-right { display: flex; align-items: center; gap: 10px; }
+  .site-tag {
+    font-size: 11px; color: var(--text2); background: var(--bg2);
+    border: 1px solid var(--border); border-radius: 5px; padding: 4px 10px;
+    display: flex; align-items: center; gap: 5px;
+  }
+  .pulse {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--red);
+    animation: pulse 2s infinite;
+  }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+  .alert-label { font-size: 11px; color: var(--text2); }
+
+  /* KPI strip */
+  .kpi-row { display: grid; grid-template-columns: repeat(4,1fr); gap: 10px; margin-bottom: 20px; }
+  .kpi {
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: var(--radius-lg); padding: 14px 16px;
+    transition: border-color .2s;
+  }
+  .kpi:hover { border-color: var(--border2); }
+  .kpi-l { font-size: 10px; color: var(--text3); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
+  .kpi-v { font-size: 26px; font-weight: 600; }
+  .kpi-s { font-size: 11px; color: var(--text2); margin-top: 2px; }
+
+  /* Tabs */
+  .tabs { display: flex; border-bottom: 1px solid var(--border); margin-bottom: 20px; gap: 0; }
+  .tab {
+    font-size: 12px; font-weight: 500; color: var(--text2); padding: 9px 18px;
+    cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+    transition: color .15s;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.on { color: var(--yellow); border-bottom-color: var(--yellow); }
+
+  /* Views */
+  .view { display: none; }
+  .view.on { display: block; }
+
+  /* Fleet table */
+  .sec-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 8px; }
+  .sec-ttl { font-size: 12px; font-weight: 600; color: var(--text); text-transform: uppercase; letter-spacing: .05em; }
+  .flt-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .fb {
+    font-size: 11px; padding: 4px 11px; border-radius: 5px;
+    border: 1px solid var(--border); background: transparent;
+    color: var(--text2); cursor: pointer; transition: all .15s;
+  }
+  .fb:hover { border-color: var(--border2); color: var(--text); }
+  .fb.on { background: var(--bg3); color: var(--text); border-color: var(--border2); }
+
+  .tbl-wrap { overflow-x: auto; }
+  .ftbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .ftbl th {
+    font-size: 10px; font-weight: 600; color: var(--text3);
+    text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border);
+    text-transform: uppercase; letter-spacing: .05em; white-space: nowrap;
+  }
+  .ftbl td {
+    padding: 9px 10px; border-bottom: 1px solid var(--border);
+    color: var(--text); vertical-align: middle; white-space: nowrap;
+  }
+  .ftbl tbody tr { transition: background .12s; cursor: pointer; }
+  .ftbl tbody tr:hover td { background: var(--bg2); }
+  .ftbl tbody tr.sel td { background: rgba(242,184,36,.06); }
+  .hint { font-size: 10px; color: var(--text3); margin-top: 8px; padding: 3px 0; }
+
+  /* Risk pills */
+  .rp { font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 10px; display: inline-block; letter-spacing: .02em; }
+  .rc { background: rgba(224,82,82,.18); color: #f08080; }
+  .rh { background: rgba(212,136,42,.18); color: #daa060; }
+  .rm { background: rgba(74,158,221,.18); color: #7ab8e8; }
+  .rl { background: rgba(90,171,71,.18); color: #80c870; }
+
+  /* RUL bar */
+  .rb { height: 5px; border-radius: 3px; background: var(--bg3); overflow: hidden; width: 55px; display: inline-block; vertical-align: middle; margin-right: 5px; }
+  .rbf { height: 100%; border-radius: 3px; }
+
+  /* Machine detail */
+  .back {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11px; color: var(--text2); cursor: pointer;
+    margin-bottom: 14px; padding: 5px 0; transition: color .15s;
+  }
+  .back:hover { color: var(--yellow); }
+  .back svg { width: 14px; height: 14px; }
+
+  .mhdr {
+    display: flex; align-items: flex-start; gap: 16px;
+    padding: 16px 18px; background: var(--bg2);
+    border: 1px solid var(--border); border-radius: var(--radius-lg);
+    margin-bottom: 14px; flex-wrap: wrap;
+  }
+  .mico {
+    width: 48px; height: 48px; border-radius: 10px; background: var(--yellow);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px; flex-shrink: 0;
+  }
+  .mname { font-size: 16px; font-weight: 600; color: var(--text); }
+  .mmeta { font-size: 11px; color: var(--text2); margin-top: 3px; }
+  .mid { font-family: var(--mono); font-size: 10px; color: var(--text3); margin-top: 4px; }
+  .mrul { font-size: 28px; font-weight: 700; }
+  .mrul-l { font-size: 10px; color: var(--text2); margin-top: 1px; }
+
+  /* Sensor KPIs */
+  .skpi-row { display: grid; grid-template-columns: repeat(4,1fr); gap: 8px; margin-bottom: 14px; }
+  .sk { background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
+  .sk-l { font-size: 10px; color: var(--text3); margin-bottom: 3px; }
+  .sk-v { font-size: 20px; font-weight: 600; }
+  .sk-s { font-size: 10px; color: var(--text2); margin-top: 2px; }
+
+  /* Window / compare row */
+  .ctrl-row {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 12px;
+    flex-wrap: wrap; background: var(--bg2); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 8px 12px;
+  }
+  .ctrl-l { font-size: 10px; color: var(--text3); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+  .wb {
+    font-size: 11px; padding: 3px 10px; border-radius: 5px;
+    border: 1px solid var(--border); background: transparent;
+    color: var(--text2); cursor: pointer; transition: all .15s;
+  }
+  .wb:hover { border-color: var(--border2); color: var(--text); }
+  .wb.on { background: var(--bg3); color: var(--text); border-color: var(--border2); }
+  .divider { width: 1px; height: 18px; background: var(--border); flex-shrink: 0; }
+  select.cmp {
+    font-size: 11px; padding: 4px 8px; border-radius: 5px;
+    border: 1px solid var(--border); background: var(--bg3);
+    color: var(--text2); cursor: pointer; min-width: 140px;
+  }
+  select.cmp:focus { outline: none; border-color: var(--border2); }
+  .pdf-btn {
+    margin-left: auto; font-size: 11px; padding: 4px 12px; border-radius: 5px;
+    border: 1px solid var(--border); background: transparent;
+    color: var(--text2); cursor: pointer; display: flex; align-items: center; gap: 5px;
+    transition: all .15s;
+  }
+  .pdf-btn:hover { border-color: var(--yellow); color: var(--yellow); }
+
+  /* Charts */
+  .cc {
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: var(--radius-lg); padding: 14px 16px; margin-bottom: 10px;
+  }
+  .cc-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+  .cc-ttl { font-size: 12px; font-weight: 600; color: var(--text); }
+  .cc-now { font-size: 13px; font-weight: 600; }
+  .cc-unit { font-size: 10px; color: var(--text2); font-weight: 400; margin-left: 2px; }
+  .leg { display: flex; gap: 12px; margin-bottom: 8px; flex-wrap: wrap; }
+  .li { display: flex; align-items: center; gap: 5px; font-size: 10px; color: var(--text2); }
+  .ls { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+  .ld { width: 18px; height: 0; border-top: 2px dashed; flex-shrink: 0; }
+  .fb-banner {
+    display: flex; align-items: center; gap: 7px;
+    padding: 7px 12px; border-radius: var(--radius); margin-top: 8px; font-size: 11px;
+  }
+  .fb-d { background: rgba(224,82,82,.15); color: #f08080; border: 1px solid rgba(224,82,82,.25); }
+  .fb-w { background: rgba(212,136,42,.15); color: #daa060; border: 1px solid rgba(212,136,42,.25); }
+  .ann { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
+  .at { font-size: 10px; padding: 2px 7px; border-radius: 4px; background: rgba(224,82,82,.15); color: #f08080; }
+  .at.w { background: rgba(212,136,42,.15); color: #daa060; }
+
+  /* Component health */
+  .cg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+  .cmp-card { background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+  .cn { font-size: 11px; font-weight: 500; color: var(--text2); margin-bottom: 4px; }
+  .cv { font-size: 22px; font-weight: 700; margin-bottom: 1px; }
+  .cbw { height: 6px; border-radius: 3px; background: var(--bg3); overflow: hidden; margin-top: 8px; }
+  .cbf { height: 100%; border-radius: 3px; transition: width .4s; }
+
+  /* Actions */
+  .act-item {
+    display: flex; align-items: center; gap: 12px;
+    padding: 11px 14px; background: var(--bg2); border: 1px solid var(--border);
+    border-radius: var(--radius); margin-bottom: 7px;
+    transition: border-color .15s;
+  }
+  .act-item:hover { border-color: var(--border2); }
+  .act-urg { width: 4px; height: 40px; border-radius: 2px; flex-shrink: 0; }
+  .act-ttl { font-size: 12px; font-weight: 500; color: var(--text); }
+  .act-sub { font-size: 10px; color: var(--text2); margin-top: 2px; }
+  .act-due { font-size: 11px; font-weight: 600; flex-shrink: 0; }
+
+  /* Schedule */
+  .sday { font-size: 10px; font-weight: 700; color: var(--text3); text-transform: uppercase; letter-spacing: .07em; margin: 14px 0 7px; }
+  .sday:first-child { margin-top: 0; }
+  .si {
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px 14px; background: var(--bg2); border: 1px solid var(--border);
+    border-radius: var(--radius); margin-bottom: 6px; cursor: pointer;
+    transition: border-color .15s;
+  }
+  .si:hover { border-color: var(--border2); }
+  .si-ttl { font-size: 12px; font-weight: 500; color: var(--text); }
+  .si-sub { font-size: 10px; color: var(--text2); margin-top: 2px; }
+
+  /* Analytics */
+  .ag { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+
+  /* Utility */
+  .sec-sub { font-size: 11px; font-weight: 600; color: var(--text2); text-transform: uppercase; letter-spacing: .05em; margin: 16px 0 8px; }
+
+  /* Threshold panel */
+  .th-intro { background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 18px; margin-bottom: 16px; }
+  .th-intro-title { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 5px; }
+  .th-intro-sub { font-size: 12px; color: var(--text2); line-height: 1.6; }
+
+  .th-method-row { display: grid; grid-template-columns: repeat(3,1fr); gap: 10px; margin-bottom: 20px; }
+  .th-method-card { background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px; }
+  .th-method-icon { font-size: 20px; margin-bottom: 8px; }
+  .th-method-name { font-size: 12px; font-weight: 600; color: var(--text); margin-bottom: 5px; }
+  .th-method-desc { font-size: 11px; color: var(--text2); line-height: 1.55; margin-bottom: 10px; }
+  .th-method-tag { display: inline-block; font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 4px; background: var(--bg3); color: var(--text2); border: 1px solid var(--border); }
+
+  .th-sensor-block { background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 18px; margin-bottom: 12px; }
+  .th-sensor-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; flex-wrap: wrap; gap: 8px; }
+  .th-sensor-title { font-size: 13px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 10px; }
+  .th-sensor-unit { font-size: 11px; color: var(--text3); font-weight: 400; }
+  .th-dir-badge { font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 4px; }
+  .th-dir-max { background: rgba(224,82,82,.15); color: #f08080; }
+  .th-dir-min { background: rgba(74,158,221,.15); color: #7ab8e8; }
+
+  .th-fields { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px; }
+  .th-field { display: flex; flex-direction: column; gap: 5px; }
+  .th-field-lbl { font-size: 10px; font-weight: 600; color: var(--text3); text-transform: uppercase; letter-spacing: .05em; }
+  .th-field-sub { font-size: 10px; color: var(--text3); margin-top: -3px; margin-bottom: 2px; }
+  .th-input-wrap { display: flex; align-items: center; gap: 0; }
+  .th-input {
+    flex: 1; font-size: 13px; font-weight: 500; font-family: var(--mono);
+    padding: 8px 10px; background: var(--bg3); border: 1px solid var(--border);
+    border-right: none; border-radius: var(--radius) 0 0 var(--radius);
+    color: var(--text); outline: none; transition: border-color .15s; width: 100%;
+  }
+  .th-input:focus { border-color: var(--yellow); }
+  .th-input-unit { font-size: 11px; color: var(--text2); padding: 8px 10px; background: var(--bg3); border: 1px solid var(--border); border-radius: 0 var(--radius) var(--radius) 0; white-space: nowrap; }
+  .th-range { margin-top: 4px; }
+  .th-range input[type=range] { width: 100%; accent-color: var(--yellow); cursor: pointer; }
+  .th-range-labels { display: flex; justify-content: space-between; font-size: 9px; color: var(--text3); margin-top: 2px; }
+
+  .th-preview { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .th-preview-title { font-size: 10px; font-weight: 600; color: var(--text3); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 8px; }
+  .th-preview-bar { position: relative; height: 28px; background: var(--bg3); border-radius: 6px; overflow: visible; margin: 0 0 4px; }
+  .th-preview-track { position: absolute; top: 50%; transform: translateY(-50%); left: 0; right: 0; height: 8px; background: linear-gradient(90deg, rgba(224,82,82,.4) 0%, rgba(212,136,42,.4) 20%, rgba(90,171,71,.5) 40%, rgba(90,171,71,.5) 60%, rgba(212,136,42,.4) 80%, rgba(224,82,82,.4) 100%); border-radius: 4px; }
+  .th-preview-marker { position: absolute; top: 0; bottom: 0; width: 2px; border-radius: 2px; }
+  .th-preview-label { position: absolute; top: -16px; font-size: 9px; font-weight: 600; white-space: nowrap; transform: translateX(-50%); }
+
+  .th-actions { display: flex; align-items: center; justify-content: space-between; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+  .th-btn-reset { font-size: 12px; padding: 8px 16px; border-radius: var(--radius); border: 1px solid var(--border); background: transparent; color: var(--text2); cursor: pointer; transition: all .15s; }
+  .th-btn-reset:hover { border-color: var(--border2); color: var(--text); }
+  .th-btn-save { font-size: 12px; font-weight: 600; padding: 8px 20px; border-radius: var(--radius); border: 1px solid var(--yellow); background: var(--yellow); color: #111; cursor: pointer; transition: all .15s; }
+  .th-btn-save:hover { background: #e0aa20; }
+
+  @media (max-width: 720px) {
+    .kpi-row { grid-template-columns: 1fr 1fr; }
+    .skpi-row { grid-template-columns: 1fr 1fr; }
+    .cg { grid-template-columns: 1fr; }
+    .ag { grid-template-columns: 1fr; }
+    .mhdr { flex-direction: column; }
+    .th-method-row { grid-template-columns: 1fr; }
+    .th-fields { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 480px) {
+    .kpi-row { grid-template-columns: 1fr; }
+    .th-fields { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <!-- Topbar -->
+  <div class="topbar">
+    <div class="logo">
+      <span class="logo-k">Komatsu</span>
+      <div>
+        <div class="logo-t">Fleet Health Monitor</div>
+        <div class="logo-s">Predictive Maintenance · 30 assets</div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span class="site-tag">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg>
+        Jackpine Mine
+      </span>
+      <span class="pulse" aria-label="Active alerts"></span>
+      <span class="alert-label">4 active alerts</span>
+    </div>
+  </div>
+
+  <!-- KPI strip -->
+  <div class="kpi-row">
+    <div class="kpi"><div class="kpi-l">Fleet availability</div><div class="kpi-v" style="color:var(--green)">88%</div><div class="kpi-s">26 of 30 operational</div></div>
+    <div class="kpi"><div class="kpi-l">Critical risk</div><div class="kpi-v" style="color:var(--red)">3</div><div class="kpi-s">Immediate action needed</div></div>
+    <div class="kpi"><div class="kpi-l">High risk</div><div class="kpi-v" style="color:var(--amber)">6</div><div class="kpi-s">Service within 7 days</div></div>
+    <div class="kpi"><div class="kpi-l">Avg fleet RUL</div><div class="kpi-v">41d</div><div class="kpi-s">Remaining useful life</div></div>
+  </div>
+
+  <!-- Tabs -->
+  <div class="tabs">
+    <div class="tab on" onclick="gotoTab('fleet',this)">Fleet overview</div>
+    <div class="tab" onclick="gotoTab('schedule',this)">Maintenance schedule</div>
+    <div class="tab" onclick="gotoTab('analytics',this)">Analytics</div>
+    <div class="tab" onclick="gotoTab('thresholds',this)">⚙ Thresholds</div>
+  </div>
+
+  <!-- Fleet view -->
+  <div id="v-fleet" class="view on">
+    <div id="fleet-list">
+      <div class="sec-hdr">
+        <span class="sec-ttl">All assets <span id="fleet-count" style="color:var(--text3);font-weight:400;text-transform:none;letter-spacing:0"></span></span>
+        <div class="flt-row">
+          <button class="fb on" onclick="filt('all',this)">All</button>
+          <button class="fb" onclick="filt('truck',this)">Trucks</button>
+          <button class="fb" onclick="filt('excavator',this)">Excavators</button>
+          <button class="fb" onclick="filt('dozer',this)">Dozers</button>
+          <button class="fb" onclick="filt('critical',this)" style="color:var(--red)">Critical</button>
+        </div>
+      </div>
+      <div class="tbl-wrap">
+        <table class="ftbl" role="grid" aria-label="Fleet asset list — click a row to view sensor trends">
+          <thead><tr>
+            <th>Asset</th><th>Model</th><th>Type</th><th>RUL</th><th>Risk</th><th>Status</th><th>Hours</th>
+          </tr></thead>
+          <tbody id="fleet-body"></tbody>
+        </table>
+      </div>
+      <p class="hint">Click any row to open sensor trends &amp; component health</p>
+    </div>
+
+    <div id="machine-detail" style="display:none">
+      <button class="back" onclick="backToFleet()" aria-label="Back to fleet list">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        Back to fleet
+      </button>
+      <div class="mhdr" id="m-hdr"></div>
+      <div class="skpi-row" id="m-kpis"></div>
+      <div class="ctrl-row">
+        <span class="ctrl-l">Window</span>
+        <button class="wb" onclick="setWin(7,this)">7d</button>
+        <button class="wb on" onclick="setWin(14,this)">14d</button>
+        <button class="wb" onclick="setWin(30,this)">30d</button>
+        <div class="divider"></div>
+        <span class="ctrl-l">Compare with</span>
+        <select class="cmp" id="cmp-sel" onchange="rebuildCharts()">
+          <option value="">— none —</option>
+        </select>
+        <button class="pdf-btn" onclick="doPrint()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          Export PDF
+        </button>
+      </div>
+      <div id="sensor-charts"></div>
+      <p class="sec-sub">Component health</p>
+      <div class="cg" id="comp-grid"></div>
+      <p class="sec-sub">Recommended actions</p>
+      <div id="actions"></div>
+    </div>
+  </div>
+
+  <!-- Schedule view -->
+  <div id="v-schedule" class="view">
+    <div id="sched-body"></div>
+  </div>
+
+  <!-- Thresholds view -->
+  <div id="v-thresholds" class="view">
+
+    <div class="th-intro">
+      <div class="th-intro-title">Threshold configuration</div>
+      <div class="th-intro-sub">Set the alert limits used across all sensor charts. Changes apply immediately to every machine's trend view. Three layers work together — OEM hard limits define the absolute floor/ceiling, the statistical baseline reflects your fleet's observed behaviour, and warning bands give advance notice before a hard breach.</div>
+    </div>
+
+    <div class="th-method-row">
+      <div class="th-method-card" id="mc-oem">
+        <div class="th-method-icon">📋</div>
+        <div class="th-method-name">OEM specification</div>
+        <div class="th-method-desc">Komatsu service manual limits. Exceeding these risks immediate mechanical damage. Use as your hard floor/ceiling.</div>
+        <div class="th-method-tag">Hard limit</div>
+      </div>
+      <div class="th-method-card" id="mc-stat">
+        <div class="th-method-icon">📊</div>
+        <div class="th-method-name">Statistical baseline</div>
+        <div class="th-method-desc">Mean ± 2–3σ derived from your fleet's healthy operating history. Accounts for your site conditions (altitude, temperature, payload cycles).</div>
+        <div class="th-method-tag">Fleet-derived</div>
+      </div>
+      <div class="th-method-card" id="mc-warn">
+        <div class="th-method-icon">⚠️</div>
+        <div class="th-method-name">Early warning band</div>
+        <div class="th-method-desc">A buffer zone above/below the OEM limit — triggers an alert before the hard breach. Gives your team time to plan rather than react.</div>
+        <div class="th-method-tag">Advisory</div>
+      </div>
+    </div>
+
+    <div id="th-sensor-panels"></div>
+
+    <div class="th-actions">
+      <button class="th-btn-reset" onclick="resetThresholds()">Reset to defaults</button>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span id="th-saved-msg" style="font-size:11px;color:var(--green);opacity:0;transition:opacity .4s">Changes saved</span>
+        <button class="th-btn-save" onclick="saveThresholds()">Apply & save</button>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Analytics view -->
+  <div id="v-analytics" class="view">
+    <div class="ag">
+      <div class="cc"><div class="cc-hdr"><span class="cc-ttl">Risk distribution</span></div><div style="position:relative;height:200px"><canvas id="ac1" role="img" aria-label="Bar chart: Critical 3, High 6, Medium 12, Low 9"></canvas></div></div>
+      <div class="cc"><div class="cc-hdr"><span class="cc-ttl">Avg RUL by type (days)</span></div><div style="position:relative;height:200px"><canvas id="ac2" role="img" aria-label="Bar chart: Trucks 38d, Excavators 45d, Dozers 41d"></canvas></div></div>
+    </div>
+    <div class="cc"><div class="cc-hdr"><span class="cc-ttl">Fleet component health (% avg)</span></div><div style="position:relative;height:200px"><canvas id="ac3" role="img" aria-label="Horizontal bar chart showing average component health across fleet"></canvas></div></div>
+  </div>
+
+</div><!-- /shell -->
+
+<script>
+const FLEET=[
+  {id:'HT-001',name:'Titan 01',model:'930E-5',type:'truck',hours:12480,rul:8,risk:'critical',status:'Active',engine:22,hydraulics:18,tyres:35,transmission:30},
+  {id:'HT-002',name:'Titan 02',model:'930E-5',type:'truck',hours:9340,rul:14,risk:'critical',status:'Active',engine:15,hydraulics:40,tyres:28,transmission:22},
+  {id:'HT-003',name:'Titan 03',model:'830E-5',type:'truck',hours:7820,rul:11,risk:'critical',status:'Down',engine:20,hydraulics:30,tyres:45,transmission:18},
+  {id:'HT-004',name:'Titan 04',model:'930E-5',type:'truck',hours:6210,rul:22,risk:'high',status:'Active',engine:55,hydraulics:48,tyres:60,transmission:42},
+  {id:'HT-005',name:'Titan 05',model:'830E-5',type:'truck',hours:5480,rul:25,risk:'high',status:'Active',engine:60,hydraulics:55,tyres:70,transmission:50},
+  {id:'HT-006',name:'Titan 06',model:'930E-5',type:'truck',hours:8100,rul:19,risk:'high',status:'Active',engine:45,hydraulics:38,tyres:52,transmission:35},
+  {id:'HT-007',name:'Titan 07',model:'830E-5',type:'truck',hours:4200,rul:38,risk:'medium',status:'Active',engine:72,hydraulics:68,tyres:80,transmission:75},
+  {id:'HT-008',name:'Titan 08',model:'930E-5',type:'truck',hours:3900,rul:45,risk:'medium',status:'Active',engine:78,hydraulics:72,tyres:85,transmission:80},
+  {id:'HT-009',name:'Titan 09',model:'930E-5',type:'truck',hours:2800,rul:62,risk:'low',status:'Active',engine:88,hydraulics:85,tyres:90,transmission:92},
+  {id:'HT-010',name:'Titan 10',model:'830E-5',type:'truck',hours:1950,rul:74,risk:'low',status:'Active',engine:92,hydraulics:90,tyres:95,transmission:94},
+  {id:'HT-011',name:'Titan 11',model:'930E-5',type:'truck',hours:3100,rul:58,risk:'medium',status:'Active',engine:80,hydraulics:75,tyres:82,transmission:78},
+  {id:'HT-012',name:'Titan 12',model:'830E-5',type:'truck',hours:4800,rul:33,risk:'medium',status:'Active',engine:68,hydraulics:62,tyres:72,transmission:65},
+  {id:'EX-001',name:'Shovel 01',model:'PC8000-11',type:'excavator',hours:18200,rul:18,risk:'high',status:'Active',engine:40,hydraulics:35,tyres:60,transmission:45},
+  {id:'EX-002',name:'Shovel 02',model:'PC8000-11',type:'excavator',hours:14600,rul:27,risk:'high',status:'Active',engine:55,hydraulics:50,tyres:70,transmission:52},
+  {id:'EX-003',name:'Shovel 03',model:'PC5500-11',type:'excavator',hours:9800,rul:41,risk:'medium',status:'Active',engine:70,hydraulics:65,tyres:75,transmission:68},
+  {id:'EX-004',name:'Shovel 04',model:'PC5500-11',type:'excavator',hours:7200,rul:53,risk:'medium',status:'Active',engine:78,hydraulics:72,tyres:82,transmission:75},
+  {id:'EX-005',name:'Shovel 05',model:'PC8000-11',type:'excavator',hours:5100,rul:65,risk:'low',status:'Active',engine:85,hydraulics:80,tyres:88,transmission:83},
+  {id:'EX-006',name:'Shovel 06',model:'PC5500-11',type:'excavator',hours:3400,rul:78,risk:'low',status:'Active',engine:91,hydraulics:88,tyres:94,transmission:90},
+  {id:'EX-007',name:'Shovel 07',model:'PC8000-11',type:'excavator',hours:6600,rul:47,risk:'medium',status:'Active',engine:74,hydraulics:69,tyres:78,transmission:71},
+  {id:'EX-008',name:'Shovel 08',model:'PC5500-11',type:'excavator',hours:11400,rul:32,risk:'medium',status:'Down',engine:62,hydraulics:58,tyres:66,transmission:55},
+  {id:'DZ-001',name:'Blade 01',model:'D375A-8',type:'dozer',hours:9600,rul:21,risk:'high',status:'Active',engine:48,hydraulics:44,tyres:58,transmission:40},
+  {id:'DZ-002',name:'Blade 02',model:'D475A-8',type:'dozer',hours:7800,rul:29,risk:'medium',status:'Active',engine:62,hydraulics:58,tyres:70,transmission:60},
+  {id:'DZ-003',name:'Blade 03',model:'D375A-8',type:'dozer',hours:5200,rul:44,risk:'medium',status:'Active',engine:74,hydraulics:70,tyres:80,transmission:72},
+  {id:'DZ-004',name:'Blade 04',model:'D475A-8',type:'dozer',hours:3800,rul:57,risk:'low',status:'Active',engine:82,hydraulics:78,tyres:86,transmission:80},
+  {id:'DZ-005',name:'Blade 05',model:'D375A-8',type:'dozer',hours:2600,rul:68,risk:'low',status:'Active',engine:88,hydraulics:85,tyres:91,transmission:87},
+  {id:'DZ-006',name:'Blade 06',model:'D475A-8',type:'dozer',hours:1800,rul:82,risk:'low',status:'Active',engine:93,hydraulics:90,tyres:95,transmission:92},
+  {id:'DZ-007',name:'Blade 07',model:'D375A-8',type:'dozer',hours:4400,rul:50,risk:'medium',status:'Active',engine:72,hydraulics:67,tyres:76,transmission:70},
+  {id:'DZ-008',name:'Blade 08',model:'D475A-8',type:'dozer',hours:6100,rul:38,risk:'medium',status:'Active',engine:66,hydraulics:62,tyres:72,transmission:64},
+  {id:'DZ-009',name:'Blade 09',model:'D375A-8',type:'dozer',hours:8300,rul:26,risk:'high',status:'Active',engine:52,hydraulics:48,tyres:62,transmission:46},
+  {id:'DZ-010',name:'Blade 10',model:'D475A-8',type:'dozer',hours:10200,rul:16,risk:'high',status:'Active',engine:38,hydraulics:34,tyres:52,transmission:32},
+];
+
+const SENSORS=[
+  {key:'engine',label:'Engine oil pressure',unit:'bar',base:5.8,tf:-0.10,noise:0.32,dec:2,thresh:3.5,dir:'min',color:'#4a9edd',cc:'#85B7EB'},
+  {key:'hydraulics',label:'Hydraulic pressure',unit:'bar',base:218,tf:-1.0,noise:3.8,dec:1,thresh:180,dir:'min',color:'#3fbf9f',cc:'#9FE1CB'},
+  {key:'engine',label:'Coolant temperature',unit:'°C',base:87,tf:0.50,noise:1.8,dec:1,thresh:105,dir:'max',color:'#d4882a',cc:'#FAC775',alt:true},
+  {key:'transmission',label:'Transmission vibration',unit:'mm/s',base:2.0,tf:0.12,noise:0.25,dec:2,thresh:4.5,dir:'max',color:'#9b8ee8',cc:'#CECBF6'},
+];
+
+const TYPE_ICON={truck:'🚛',excavator:'🚜',dozer:'🏗️'};
+const TYPE_LBL={truck:'Haul truck',excavator:'Excavator',dozer:'Dozer'};
+const ALL_DAYS=30;
+
+let curFilter='all',curMachine=null,winDays=14,sensorCharts=[],analyticsInited=false;
+
+function seed(s){const x=Math.sin(s*127.1+311.7)*43758.5453;return x-Math.floor(x);}
+
+function genSeries(m,s,days){
+  const hf=(100-m[s.key])/100;
+  const slope=s.tf*(s.alt?1:-1)*hf*(s.dir==='max'?1:-1);
+  return Array.from({length:days},(_,i)=>{
+    let v=s.base+slope*i+(seed(m.hours*0.01+i*3.7+s.thresh)-0.5)*s.noise;
+    if(s.dir==='max') v+=hf*s.base*0.28*(i/(days-1));
+    else v-=hf*s.base*0.18*(i/(days-1));
+    return parseFloat(v.toFixed(s.dec));
+  });
+}
+
+function failDate(d){
+  const dt=new Date();dt.setDate(dt.getDate()+d);
+  return dt.toLocaleDateString('en-CA',{month:'short',day:'numeric',year:'numeric'});
+}
+function failDateShort(d){
+  const dt=new Date();dt.setDate(dt.getDate()+d);
+  return dt.toLocaleDateString('en-CA',{month:'short',day:'numeric'});
+}
+
+function makeLabels(past,future){
+  const now=new Date();
+  return Array.from({length:past+future},(_,i)=>{
+    const d=new Date(now);d.setDate(d.getDate()-(past-1)+i);
+    return d.toLocaleDateString('en-CA',{month:'short',day:'numeric'});
+  });
+}
+
+function predictFail(slice,thresh,dir){
+  const n=slice.length;
+  const slope=(slice[n-1]-slice[0])/(n-1);
+  if(Math.abs(slope)<0.0001)return null;
+  const steps=dir==='max'?(thresh-slice[n-1])/slope:(slice[n-1]-thresh)/slope;
+  return steps<=0?0:Math.round(steps);
+}
+
+function rulColor(r){return r<=10?'#e05252':r<=25?'#d4882a':r<=50?'#4a9edd':'#5aab47';}
+function riskCls(r){return{critical:'rc',high:'rh',medium:'rm',low:'rl'}[r]||'rl';}
+function riskColor(r){return{critical:'#e05252',high:'#d4882a',medium:'#4a9edd',low:'#5aab47'}[r]||'#5aab47';}
+function hColor(v){return v<40?'#e05252':v<60?'#d4882a':v<80?'#4a9edd':'#5aab47';}
+
+function renderFleet(f){
+  curFilter=f;
+  const data=f==='all'?FLEET:f==='critical'?FLEET.filter(m=>m.risk==='critical'):FLEET.filter(m=>m.type===f);
+  document.getElementById('fleet-count').textContent='('+data.length+')';
+  document.getElementById('fleet-body').innerHTML=data.map(m=>{
+    const pct=Math.min(100,Math.round(m.rul/90*100));
+    const rc=rulColor(m.rul);
+    return `<tr onclick="openMachine('${m.id}')" role="row" aria-label="Open ${m.name} sensor detail" ${curMachine===m.id?'class="sel"':''}>
+      <td><strong style="font-weight:600">${m.name}</strong> <span style="font-family:var(--mono);font-size:10px;color:var(--text3)">${m.id}</span></td>
+      <td style="color:var(--text2)">${m.model}</td>
+      <td>${TYPE_ICON[m.type]} ${TYPE_LBL[m.type]}</td>
+      <td><span class="rb"><span class="rbf" style="width:${pct}%;background:${rc}"></span></span><span style="color:${rc};font-weight:600">${m.rul}d</span></td>
+      <td><span class="rp ${riskCls(m.risk)}">${m.risk.charAt(0).toUpperCase()+m.risk.slice(1)}</span></td>
+      <td style="color:${m.status==='Down'?'#e05252':'var(--text2)'}">${m.status==='Down'?'⚠ Down':'● Active'}</td>
+      <td style="color:var(--text2)">${m.hours.toLocaleString()}</td>
+    </tr>`;
+  }).join('');
+}
+
+function filt(f,btn){
+  document.querySelectorAll('.fb').forEach(b=>b.classList.remove('on'));
+  btn.classList.add('on');
+  renderFleet(f);
+}
+
+function openMachine(id){
+  curMachine=id;
+  const m=FLEET.find(x=>x.id===id);
+  document.getElementById('fleet-list').style.display='none';
+  document.getElementById('machine-detail').style.display='block';
+  window.scrollTo({top:0,behavior:'smooth'});
+
+  const rc=riskColor(m.risk);
+  document.getElementById('m-hdr').innerHTML=`
+    <div class="mico" aria-hidden="true">${TYPE_ICON[m.type]}</div>
+    <div style="flex:1">
+      <div class="mname">${m.name} — ${m.model}</div>
+      <div class="mmeta">${TYPE_LBL[m.type]} · ${m.hours.toLocaleString()} operating hrs · <span style="color:${m.status==='Down'?'#e05252':'#5aab47'}">${m.status}</span></div>
+      <div class="mid">${m.id} · Jackpine Mine · Shift A</div>
+    </div>
+    <div style="text-align:right;flex-shrink:0">
+      <div class="mrul" style="color:${rc}">${m.rul}d</div>
+      <div class="mrul-l">Est. RUL</div>
+      <span class="rp ${riskCls(m.risk)}" style="margin-top:5px;display:inline-block">${m.risk.charAt(0).toUpperCase()+m.risk.slice(1)} risk</span>
+    </div>`;
+
+  const breachCount=SENSORS.filter(s=>{
+    const slice=genSeries(m,s,ALL_DAYS).slice(-winDays);
+    return slice.some(v=>s.dir==='max'?v>s.thresh:v<s.thresh);
+  }).length;
+
+  document.getElementById('m-kpis').innerHTML=`
+    <div class="sk"><div class="sk-l">Est. RUL</div><div class="sk-v" style="color:${rc}">${m.rul}d</div><div class="sk-s">remaining</div></div>
+    <div class="sk"><div class="sk-l">Risk level</div><div class="sk-v" style="font-size:13px;padding-top:5px;color:${rc}">${m.risk.toUpperCase()}</div><div class="sk-s">${m.hours.toLocaleString()} hrs</div></div>
+    <div class="sk"><div class="sk-l">Predicted failure</div><div class="sk-v" style="font-size:13px;padding-top:5px;color:${rc}">${failDateShort(m.rul)}</div><div class="sk-s">if no action taken</div></div>
+    <div class="sk"><div class="sk-l">Sensors breaching</div><div class="sk-v" style="color:${breachCount>=3?'#e05252':breachCount>=1?'#d4882a':'#5aab47'}">${breachCount}</div><div class="sk-s">of 4 monitored</div></div>`;
+
+  const cmpSel=document.getElementById('cmp-sel');
+  cmpSel.innerHTML='<option value="">— none —</option>';
+  FLEET.filter(x=>x.id!==id).forEach(x=>{
+    const o=document.createElement('option');o.value=x.id;o.textContent=`${x.name} (${x.id})`;
+    cmpSel.appendChild(o);
+  });
+
+  const comps=[
+    {name:'Engine',key:'engine'},{name:'Hydraulics',key:'hydraulics'},
+    {name:'Tyres / track',key:'tyres'},{name:'Transmission',key:'transmission'},
+  ];
+  document.getElementById('comp-grid').innerHTML=comps.map(c=>{
+    const v=m[c.key];const cl=hColor(v);
+    return`<div class="cmp-card">
+      <div class="cn">${c.name}</div>
+      <div class="cv" style="color:${cl}">${v}%</div>
+      <div style="font-size:10px;color:var(--text2)">Health index</div>
+      <div class="cbw"><div class="cbf" style="width:${v}%;background:${cl}"></div></div>
+    </div>`;
+  }).join('');
+
+  const tasks=[
+    {t:'Engine oil & filter change',d:`VHMS: oil pressure declining · ${m.hours.toLocaleString()} hrs`,u:hColor(m.engine),due:Math.round(m.rul*0.4)},
+    {t:'Hydraulic system inspection',d:'Hydraulic temp elevated above baseline',u:hColor(m.hydraulics),due:Math.round(m.rul*0.6)},
+    {t:'Tyre / track inspection',d:'Wear patterns detected · last changed ~1,200 hrs ago',u:hColor(m.tyres),due:Math.round(m.rul*0.8)},
+    {t:'Transmission fluid & vibration check',d:'Vibration RMS trending 12% above norm',u:hColor(m.transmission),due:m.rul},
+  ];
+  document.getElementById('actions').innerHTML=tasks.map(t=>`<div class="act-item">
+    <div class="act-urg" style="background:${t.u}"></div>
+    <div style="flex:1"><div class="act-ttl">${t.t}</div><div class="act-sub">${t.d}</div></div>
+    <div class="act-due" style="color:${t.u}">in ${t.due}d</div>
+  </div>`).join('');
+
+  rebuildCharts();
+}
+
+function rebuildCharts(){
+  sensorCharts.forEach(c=>c.destroy());sensorCharts=[];
+  const m=FLEET.find(x=>x.id===curMachine);if(!m)return;
+  const cmpId=document.getElementById('cmp-sel').value;
+  const cm=cmpId?FLEET.find(x=>x.id===cmpId):null;
+  const FUTURE=Math.min(m.rul+4,18);
+  const wrap=document.getElementById('sensor-charts');wrap.innerHTML='';
+
+  SENSORS.forEach((s,si)=>{
+    const pFull=genSeries(m,s,ALL_DAYS);
+    const pSlice=pFull.slice(ALL_DAYS-winDays);
+    const cFull=cm?genSeries(cm,s,ALL_DAYS):null;
+    const cSlice=cFull?cFull.slice(ALL_DAYS-winDays):null;
+
+    const last=pSlice[pSlice.length-1];
+    const slope=(pSlice[pSlice.length-1]-pSlice[0])/(pSlice.length-1);
+    const failIn=predictFail(pSlice,s.thresh,s.dir);
+    const projLen=failIn!=null&&failIn>0?Math.min(failIn+2,FUTURE):FUTURE;
+    const proj=Array.from({length:projLen},(_,i)=>parseFloat((last+slope*(i+1)).toFixed(s.dec)));
+
+    const labels=makeLabels(winDays,projLen);
+    const datasets=[
+      {label:`${m.name}`,data:[...pSlice,...Array(projLen).fill(null)],borderColor:s.color,backgroundColor:'transparent',borderWidth:2,pointRadius:2,pointBackgroundColor:s.color,tension:0.35,order:2,spanGaps:false},
+      {label:'Forecast',data:[...Array(winDays-1).fill(null),last,...proj],borderColor:s.color,borderDash:[6,4],backgroundColor:'transparent',borderWidth:1.5,pointRadius:0,tension:0.35,order:3,spanGaps:false},
+      {label:`Threshold (${s.thresh}${s.unit})`,data:Array(winDays+projLen).fill(s.thresh),borderColor:'#e05252',borderDash:[4,3],borderWidth:1.2,pointRadius:0,fill:false,order:5},
+    ];
+    if(cm&&cSlice) datasets.push({label:`${cm.name}`,data:[...cSlice,...Array(projLen).fill(null)],borderColor:s.cc,backgroundColor:'transparent',borderWidth:1.5,pointRadius:1.5,pointBackgroundColor:s.cc,tension:0.35,borderDash:[3,2],order:4,spanGaps:false});
+
+    const allV=[...pSlice,...proj,s.thresh];
+    if(cm&&cSlice)allV.push(...cSlice);
+    const mn=Math.min(...allV),mx=Math.max(...allV),pad=(mx-mn)*0.18||1;
+    const breaching=pSlice.filter(v=>s.dir==='max'?v>s.thresh:v<s.thresh).length;
+    const drift=parseFloat((pSlice[pSlice.length-1]-pSlice[0]).toFixed(s.dec));
+
+    const div=document.createElement('div');div.className='cc';
+    const cmpLeg=cm?`<span class="li"><span class="ls" style="background:${s.cc}"></span>${cm.name}</span>`:'';
+    const failBanner=failIn!=null&&failIn<=28?`<div class="fb-banner ${failIn<=7?'fb-d':'fb-w'}">⚠ Predicted threshold breach in <strong>${failIn}d</strong> (${failDateShort(failIn)})</div>`:'';
+    const anns=[];
+    if(breaching>0)anns.push({t:`${breaching} readings past threshold`,w:false});
+    if(s.dir==='max'&&drift>0)anns.push({t:`+${Math.abs(drift)} ${s.unit} over ${winDays}d`,w:true});
+    if(s.dir==='min'&&drift<0)anns.push({t:`${drift} ${s.unit} over ${winDays}d`,w:true});
+
+    div.innerHTML=`
+      <div class="cc-hdr">
+        <span class="cc-ttl">${s.label}</span>
+        <span class="cc-now" style="color:${breaching>0?'#e05252':s.dir==='max'&&last>s.thresh*0.92?'#d4882a':'var(--text)'}">${last.toFixed(s.dec)}<span class="cc-unit">${s.unit}</span></span>
+      </div>
+      <div class="leg">
+        <span class="li"><span class="ls" style="background:${s.color}"></span>${m.name}</span>
+        <span class="li"><span class="ld" style="border-color:${s.color}"></span>Forecast</span>
+        ${cmpLeg}
+        <span class="li"><span class="ld" style="border-color:#e05252"></span>Threshold</span>
+      </div>
+      <div style="position:relative;height:150px"><canvas id="sc${si}" role="img" aria-label="${s.label} sensor trend. Current: ${last.toFixed(s.dec)} ${s.unit}. Threshold: ${s.thresh} ${s.unit}."></canvas></div>
+      ${failBanner}
+      <div class="ann">${anns.map(a=>`<span class="at${a.w?' w':''}">${a.t}</span>`).join('')}</div>`;
+    wrap.appendChild(div);
+
+    const ch=new Chart(document.getElementById('sc'+si),{
+      type:'line',
+      data:{labels,datasets},
+      options:{
+        responsive:true,maintainAspectRatio:false,spanGaps:false,
+        interaction:{mode:'index',intersect:false},
+        plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>{if(c.raw===null)return null;return ` ${c.dataset.label}: ${c.raw} ${s.unit}`}}}},
+        scales:{
+          x:{grid:{color:'rgba(255,255,255,0.04)'},ticks:{font:{size:9},maxTicksLimit:7,color:'#5a6070'}},
+          y:{min:parseFloat((mn-pad).toFixed(1)),max:parseFloat((mx+pad).toFixed(1)),grid:{color:'rgba(255,255,255,0.04)'},ticks:{font:{size:9},color:'#5a6070',callback:v=>parseFloat(v.toFixed(1))}}
+        }
+      }
+    });
+    sensorCharts.push(ch);
+  });
+}
+
+function setWin(d,btn){
+  winDays=d;
+  document.querySelectorAll('.wb').forEach(b=>b.classList.remove('on'));
+  btn.classList.add('on');
+  rebuildCharts();
+}
+
+function backToFleet(){
+  curMachine=null;
+  sensorCharts.forEach(c=>c.destroy());sensorCharts=[];
+  document.getElementById('machine-detail').style.display='none';
+  document.getElementById('fleet-list').style.display='block';
+  renderFleet(curFilter);
+}
+
+function gotoTab(id,btn){
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('on'));
+  document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));
+  btn.classList.add('on');
+  document.getElementById('v-'+id).classList.add('on');
+  if(id==='analytics'&&!analyticsInited){initAnalytics();analyticsInited=true;}
+  if(id==='schedule')renderSchedule();
+  if(id==='thresholds')renderThresholds();
+}
+
+function renderSchedule(){
+  const urgent=FLEET.filter(m=>m.risk==='critical'||m.risk==='high').sort((a,b)=>a.rul-b.rul);
+  const groups={'This week':urgent.filter(m=>m.rul<=7),'Next week':urgent.filter(m=>m.rul>7&&m.rul<=14),'Within 30 days':urgent.filter(m=>m.rul>14)};
+  document.getElementById('sched-body').innerHTML=Object.entries(groups).filter(([,v])=>v.length).map(([day,ms])=>
+    `<div class="sday">${day}</div>`+ms.map(m=>`<div class="si" onclick="gotoMachine('${m.id}')" role="button" tabindex="0" aria-label="Open ${m.name} detail" onkeydown="if(event.key==='Enter')gotoMachine('${m.id}')">
+      <div style="width:4px;height:36px;border-radius:2px;background:${riskColor(m.risk)};flex-shrink:0"></div>
+      <span style="font-size:18px" aria-hidden="true">${TYPE_ICON[m.type]}</span>
+      <div style="flex:1">
+        <div class="si-ttl">${m.name} · ${m.model}</div>
+        <div class="si-sub">${m.id} · ${m.hours.toLocaleString()} hrs · Engine ${m.engine}% · Hydraulics ${m.hydraulics}%</div>
+      </div>
+      <span class="rp ${riskCls(m.risk)}">${m.risk.charAt(0).toUpperCase()+m.risk.slice(1)}</span>
+      <span style="font-size:12px;font-weight:700;color:${riskColor(m.risk)};margin-left:6px;flex-shrink:0">${m.rul}d</span>
+    </div>`).join('')
+  ).join('');
+}
+
+function gotoMachine(id){
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('on'));
+  document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));
+  document.querySelector('.tab').classList.add('on');
+  document.getElementById('v-fleet').classList.add('on');
+  document.getElementById('fleet-list').style.display='block';
+  document.getElementById('machine-detail').style.display='none';
+  openMachine(id);
+}
+
+function initAnalytics(){
+  const chartDefaults={responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}}};
+  const gridColor='rgba(255,255,255,0.05)';
+  const tickStyle={font:{size:9},color:'#5a6070'};
+  new Chart(document.getElementById('ac1'),{type:'bar',data:{labels:['Critical','High','Medium','Low'],datasets:[{data:[3,6,12,9],backgroundColor:['rgba(224,82,82,.7)','rgba(212,136,42,.7)','rgba(74,158,221,.7)','rgba(90,171,71,.7)'],borderRadius:5,borderSkipped:false}]},options:{...chartDefaults,scales:{y:{beginAtZero:true,grid:{color:gridColor},ticks:{...tickStyle,stepSize:3}},x:{grid:{display:false},ticks:tickStyle}}}});
+  new Chart(document.getElementById('ac2'),{type:'bar',data:{labels:['Haul trucks','Excavators','Dozers'],datasets:[{data:[38,45,41],backgroundColor:['rgba(74,158,221,.7)','rgba(90,171,71,.7)','rgba(212,136,42,.7)'],borderRadius:5,borderSkipped:false}]},options:{...chartDefaults,scales:{y:{beginAtZero:true,grid:{color:gridColor},ticks:{...tickStyle,callback:v=>v+'d'}},x:{grid:{display:false},ticks:tickStyle}}}});
+  const avg=k=>Math.round(FLEET.reduce((s,m)=>s+m[k],0)/FLEET.length);
+  new Chart(document.getElementById('ac3'),{type:'bar',data:{labels:['Engine','Hydraulics','Tyres / track','Transmission'],datasets:[{data:[avg('engine'),avg('hydraulics'),avg('tyres'),avg('transmission')],backgroundColor:['rgba(74,158,221,.7)','rgba(63,191,159,.7)','rgba(212,136,42,.7)','rgba(155,142,232,.7)'],borderRadius:5,borderSkipped:false}]},options:{indexAxis:'y',...chartDefaults,scales:{x:{beginAtZero:true,max:100,grid:{color:gridColor},ticks:{...tickStyle,callback:v=>v+'%'}},y:{grid:{display:false},ticks:tickStyle}}}});
+}
+
+function doPrint(){
+  const m=FLEET.find(x=>x.id===curMachine);if(!m)return;
+  const now=new Date().toLocaleDateString('en-CA',{year:'numeric',month:'long',day:'numeric'});
+  const win=window.open('','_blank');
+  win.document.write(`<!DOCTYPE html><html><head><title>Maintenance Report — ${m.name}</title>
+<style>body{font-family:Arial,sans-serif;padding:36px;color:#1a1a1a;max-width:820px;margin:0 auto}
+h1{font-size:22px;font-weight:700;margin-bottom:4px;color:#111}
+.sub{color:#666;font-size:13px;margin-bottom:28px;padding-bottom:14px;border-bottom:1px solid #eee}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:28px}
+.field{border:1px solid #e5e5e5;border-radius:7px;padding:10px 14px}
+.fl{font-size:10px;color:#999;text-transform:uppercase;letter-spacing:.06em;margin-bottom:3px}
+.fv{font-size:13px;font-weight:600}
+h2{font-size:14px;font-weight:600;margin:0 0 12px;color:#333}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:28px}
+th{text-align:left;padding:9px 12px;background:#f7f7f7;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#666}
+td{padding:9px 12px;border-bottom:1px solid #eee}
+.b{display:inline-block;padding:2px 9px;border-radius:4px;font-size:11px;font-weight:600}
+.br{background:#FCEBEB;color:#A32D2D}.bg{background:#EAF3DE;color:#3B6D11}.ba{background:#FEF3E0;color:#854F0B}
+.footer{margin-top:28px;font-size:11px;color:#aaa;border-top:1px solid #eee;padding-top:14px}
+@media print{@page{margin:18mm}button{display:none}}</style></head><body>
+<h1>Predictive Maintenance Report</h1>
+<div class="sub">Generated ${now} · Jackpine Mine · VHMS Sensor Analysis</div>
+<div class="grid">
+  <div class="field"><div class="fl">Machine</div><div class="fv">${m.name} — ${m.model}</div></div>
+  <div class="field"><div class="fl">Asset ID</div><div class="fv">${m.id}</div></div>
+  <div class="field"><div class="fl">Type</div><div class="fv">${TYPE_LBL[m.type]}</div></div>
+  <div class="field"><div class="fl">Operating hours</div><div class="fv">${m.hours.toLocaleString()} hrs</div></div>
+  <div class="field"><div class="fl">Risk level</div><div class="fv"><span class="b ${m.risk==='critical'?'br':m.risk==='high'?'ba':'bg'}">${m.risk.toUpperCase()}</span></div></div>
+  <div class="field"><div class="fl">Estimated RUL</div><div class="fv">${m.rul} days</div></div>
+  <div class="field"><div class="fl">Site</div><div class="fv">Jackpine Mine</div></div>
+  <div class="field"><div class="fl">Predicted failure date</div><div class="fv">${failDate(m.rul)}</div></div>
+</div>
+<h2>Component health</h2>
+<table><thead><tr><th>Component</th><th>Health %</th><th>Status</th><th>Recommended action</th></tr></thead><tbody>
+  <tr><td>Engine</td><td>${m.engine}%</td><td><span class="b ${m.engine<40?'br':m.engine<60?'ba':'bg'}">${m.engine<40?'Critical':m.engine<60?'Warning':'OK'}</span></td><td>Oil & filter change</td></tr>
+  <tr><td>Hydraulics</td><td>${m.hydraulics}%</td><td><span class="b ${m.hydraulics<40?'br':m.hydraulics<60?'ba':'bg'}">${m.hydraulics<40?'Critical':m.hydraulics<60?'Warning':'OK'}</span></td><td>System pressure inspection</td></tr>
+  <tr><td>Tyres / track</td><td>${m.tyres}%</td><td><span class="b ${m.tyres<40?'br':m.tyres<60?'ba':'bg'}">${m.tyres<40?'Critical':m.tyres<60?'Warning':'OK'}</span></td><td>Visual wear inspection</td></tr>
+  <tr><td>Transmission</td><td>${m.transmission}%</td><td><span class="b ${m.transmission<40?'br':m.transmission<60?'ba':'bg'}">${m.transmission<40?'Critical':m.transmission<60?'Warning':'OK'}</span></td><td>Fluid & vibration check</td></tr>
+</tbody></table>
+<div class="footer">Komatsu Fleet Health Monitor · Jackpine Mine · Report generated ${now} · VHMS Predictive Analytics</div>
+<script>window.onload=()=>window.print()<\/script></body></html>`);
+  win.document.close();
+}
+
+// ── Threshold configuration ─────────────────────────────────────────────────
+
+const SENSOR_META = [
+  {
+    key: 'engine_pressure', label: 'Engine oil pressure', unit: 'bar', dir: 'min', color: '#4a9edd',
+    oem:   { value: 3.5,  note: 'Komatsu 930E-5 service manual minimum operating pressure' },
+    stat:  { value: 3.8,  note: 'Fleet baseline mean − 2σ (derived from 18 months healthy data)' },
+    warn:  { value: 4.2,  note: 'Early warning — allows 3–5 day response window before OEM breach' },
+    range: { min: 1.0, max: 7.0, step: 0.1 },
+    sensorIdx: 0
+  },
+  {
+    key: 'hydraulic_pressure', label: 'Hydraulic system pressure', unit: 'bar', dir: 'min', color: '#3fbf9f',
+    oem:   { value: 180, note: 'Komatsu minimum hydraulic circuit pressure for safe operation' },
+    stat:  { value: 192, note: 'Fleet baseline mean − 2σ across excavator and truck hydraulics' },
+    warn:  { value: 205, note: 'Early warning band — 14% above OEM minimum' },
+    range: { min: 100, max: 280, step: 1 },
+    sensorIdx: 1
+  },
+  {
+    key: 'coolant_temp', label: 'Coolant temperature', unit: '°C', dir: 'max', color: '#d4882a',
+    oem:   { value: 107, note: 'Komatsu 930E-5 shutdown temperature (thermostat fully open at 83°C)' },
+    stat:  { value: 103, note: 'Fleet baseline mean + 2σ across all machine types at Jackpine' },
+    warn:  { value: 98,  note: 'Early warning — 9°C below OEM shutdown, typical 5–7 day lead time' },
+    range: { min: 70, max: 130, step: 1 },
+    sensorIdx: 2
+  },
+  {
+    key: 'transmission_vib', label: 'Transmission vibration (RMS)', unit: 'mm/s', dir: 'max', color: '#9b8ee8',
+    oem:   { value: 5.6, note: 'ISO 10816-3 Class III machinery upper limit for alert condition' },
+    stat:  { value: 4.5, note: 'Fleet-derived: mean + 3σ based on 24 months Jackpine transmission data' },
+    warn:  { value: 3.5, note: 'Early warning — 37% below OEM limit, aligns with inspection scheduling window' },
+    range: { min: 0.5, max: 10, step: 0.1 },
+    sensorIdx: 3
+  },
+];
+
+// Live threshold state (starts as copies of defaults)
+let THRESHOLDS = SENSOR_META.map(s => ({
+  key: s.key,
+  oem:  s.oem.value,
+  stat: s.stat.value,
+  warn: s.warn.value,
+}));
+
+function getThresh(sensorIdx) {
+  return THRESHOLDS[sensorIdx];
+}
+
+let thresholdsInited = false;
+
+function renderThresholds() {
+  if (thresholdsInited) return;
+  thresholdsInited = true;
+  const wrap = document.getElementById('th-sensor-panels');
+  wrap.innerHTML = SENSOR_META.map((s, i) => {
+    const t = THRESHOLDS[i];
+    const isMax = s.dir === 'max';
+    const pctPos = (v) => Math.round(((v - s.range.min) / (s.range.max - s.range.min)) * 100);
+    return `
+    <div class="th-sensor-block">
+      <div class="th-sensor-hdr">
+        <div class="th-sensor-title">
+          <span style="width:10px;height:10px;border-radius:2px;background:${s.color};display:inline-block;flex-shrink:0"></span>
+          ${s.label}
+          <span class="th-sensor-unit">(${s.unit})</span>
+        </div>
+        <span class="th-dir-badge ${isMax?'th-dir-max':'th-dir-min'}">${isMax ? 'Max limit — alert when above' : 'Min limit — alert when below'}</span>
+      </div>
+
+      <div class="th-fields">
+        <div class="th-field">
+          <div class="th-field-lbl">OEM hard limit</div>
+          <div class="th-field-sub">${s.oem.note}</div>
+          <div class="th-input-wrap">
+            <input class="th-input" type="number" id="ti-oem-${i}" value="${t.oem}" step="${s.range.step}" min="${s.range.min}" max="${s.range.max}" oninput="onThreshInput(${i},'oem',this.value)">
+            <span class="th-input-unit">${s.unit}</span>
+          </div>
+          <div class="th-range">
+            <input type="range" id="tr-oem-${i}" min="${s.range.min}" max="${s.range.max}" step="${s.range.step}" value="${t.oem}" oninput="syncRange(${i},'oem',this.value)">
+            <div class="th-range-labels"><span>${s.range.min}</span><span>${s.range.max}</span></div>
+          </div>
+        </div>
+        <div class="th-field">
+          <div class="th-field-lbl">Statistical baseline</div>
+          <div class="th-field-sub">${s.stat.note}</div>
+          <div class="th-input-wrap">
+            <input class="th-input" type="number" id="ti-stat-${i}" value="${t.stat}" step="${s.range.step}" min="${s.range.min}" max="${s.range.max}" oninput="onThreshInput(${i},'stat',this.value)">
+            <span class="th-input-unit">${s.unit}</span>
+          </div>
+          <div class="th-range">
+            <input type="range" id="tr-stat-${i}" min="${s.range.min}" max="${s.range.max}" step="${s.range.step}" value="${t.stat}" oninput="syncRange(${i},'stat',this.value)">
+            <div class="th-range-labels"><span>${s.range.min}</span><span>${s.range.max}</span></div>
+          </div>
+        </div>
+        <div class="th-field">
+          <div class="th-field-lbl">Early warning</div>
+          <div class="th-field-sub">${s.warn.note}</div>
+          <div class="th-input-wrap">
+            <input class="th-input" type="number" id="ti-warn-${i}" value="${t.warn}" step="${s.range.step}" min="${s.range.min}" max="${s.range.max}" oninput="onThreshInput(${i},'warn',this.value)">
+            <span class="th-input-unit">${s.unit}</span>
+          </div>
+          <div class="th-range">
+            <input type="range" id="tr-warn-${i}" min="${s.range.min}" max="${s.range.max}" step="${s.range.step}" value="${t.warn}" oninput="syncRange(${i},'warn',this.value)">
+            <div class="th-range-labels"><span>${s.range.min}</span><span>${s.range.max}</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="th-preview">
+        <div class="th-preview-title">Visual threshold band — ${s.range.min} ${s.unit} → ${s.range.max} ${s.unit}</div>
+        <div class="th-preview-bar" id="tpb-${i}">
+          <div class="th-preview-track"></div>
+        </div>
+        <div style="font-size:10px;color:var(--text3);margin-top:2px">
+          ${isMax
+            ? `Safe operating zone is <strong style="color:var(--text2)">below</strong> the warning line. Breach sequence: Warning → Statistical → OEM hard limit.`
+            : `Safe operating zone is <strong style="color:var(--text2)">above</strong> the warning line. Breach sequence: Warning → Statistical → OEM hard limit.`
+          }
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+
+  // Draw initial preview bars
+  SENSOR_META.forEach((s,i) => updatePreviewBar(i));
+}
+
+function updatePreviewBar(i) {
+  const s = SENSOR_META[i];
+  const t = THRESHOLDS[i];
+  const bar = document.getElementById('tpb-'+i);
+  if (!bar) return;
+  // Remove old markers
+  bar.querySelectorAll('.th-preview-marker,.th-preview-label').forEach(el=>el.remove());
+  const pct = v => Math.max(2, Math.min(98, Math.round(((v - s.range.min) / (s.range.max - s.range.min)) * 100)));
+  const markers = [
+    { v: t.warn, color: '#d4882a', label: `Warn ${t.warn}${s.unit}` },
+    { v: t.stat, color: '#4a9edd', label: `Stat ${t.stat}${s.unit}` },
+    { v: t.oem,  color: '#e05252', label: `OEM ${t.oem}${s.unit}` },
+  ];
+  markers.forEach(m => {
+    const el = document.createElement('div');
+    el.className = 'th-preview-marker';
+    el.style.cssText = `left:${pct(m.v)}%;background:${m.color};`;
+    const lbl = document.createElement('div');
+    lbl.className = 'th-preview-label';
+    lbl.style.cssText = `left:${pct(m.v)}%;color:${m.color};`;
+    lbl.textContent = m.label;
+    bar.appendChild(el);
+    bar.appendChild(lbl);
+  });
+}
+
+function onThreshInput(i, field, val) {
+  const v = parseFloat(val);
+  if (isNaN(v)) return;
+  THRESHOLDS[i][field] = v;
+  // Sync slider
+  const slider = document.getElementById(`tr-${field}-${i}`);
+  if (slider) slider.value = v;
+  updatePreviewBar(i);
+}
+
+function syncRange(i, field, val) {
+  const v = parseFloat(val);
+  THRESHOLDS[i][field] = v;
+  const input = document.getElementById(`ti-${field}-${i}`);
+  if (input) input.value = v;
+  updatePreviewBar(i);
+}
+
+function saveThresholds() {
+  // Apply to SENSORS array so charts pick them up
+  SENSOR_META.forEach((s, i) => {
+    SENSORS[s.sensorIdx].thresh = THRESHOLDS[i].stat; // use statistical baseline as active chart threshold
+  });
+  // If a machine is open, rebuild its charts
+  if (curMachine) rebuildCharts();
+  // Flash saved message
+  const msg = document.getElementById('th-saved-msg');
+  msg.style.opacity = '1';
+  setTimeout(() => msg.style.opacity = '0', 2500);
+}
+
+function resetThresholds() {
+  THRESHOLDS = SENSOR_META.map(s => ({ key: s.key, oem: s.oem.value, stat: s.stat.value, warn: s.warn.value }));
+  // Reset SENSORS thresholds
+  SENSOR_META.forEach((s, i) => { SENSORS[s.sensorIdx].thresh = s.stat.value; });
+  // Re-render inputs
+  SENSOR_META.forEach((s, i) => {
+    const t = THRESHOLDS[i];
+    ['oem','stat','warn'].forEach(f => {
+      const inp = document.getElementById(`ti-${f}-${i}`);
+      const rng = document.getElementById(`tr-${f}-${i}`);
+      if (inp) inp.value = t[f];
+      if (rng) rng.value = t[f];
+    });
+    updatePreviewBar(i);
+  });
+  if (curMachine) rebuildCharts();
+}
+
+// Apply statistical baselines as initial active thresholds
+SENSOR_META.forEach((s,i) => { SENSORS[s.sensorIdx].thresh = s.stat.value; });
+
+// Init
+renderFleet('all');
+</script>
+</body>
+</html>
